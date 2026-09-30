@@ -28,6 +28,10 @@ packages = ["providers"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "slurp.py" = "slurp.py"
+"_commit.py" = "_commit.py"
+
+[tool.hatch.build.hooks.custom]
+path = "_build_hooks.py"
 
 [dependency-groups]
 dev = [
