@@ -1,4 +1,4 @@
-.PHONY: all setup run test clean
+.PHONY: all setup run test clean install
 
 all: setup
 
@@ -7,6 +7,9 @@ setup:
 
 run:
 	uv run slurp $(ARGS)
+
+install:
+	uv tool install --reinstall .
 
 test:
 	uv run pytest
