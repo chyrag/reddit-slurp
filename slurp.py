@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Usage: slurp [--verbose|--debug] [--hot] [--channel=<channel>] [--user=<user>] [--limit=<limit>]
-       slurp configure --client-id=<client_id> --client-secret=<client_secret>
+       slurp configure --client-id=<client_id> --client-secret=<client_secret> [--username=<username> --password=<password>]
        slurp --version
 """
 
@@ -211,6 +211,9 @@ def configure_reddit(args):
         'client-id': args['--client-id'],
         'client-secret': args['--client-secret']
     }
+    if args['--username']:
+        data['username'] = args['--username']
+        data['password'] = args['--password']
     with open(config, 'w') as fp:
         fp.write(json.dumps(data, indent=4))
     return 0
@@ -288,6 +291,8 @@ def main():
         try:
             reddit = praw.Reddit(client_id=data['client-id'],
                                  client_secret=data['client-secret'],
+                                 username=data.get('username'),
+                                 password=data.get('password'),
                                  user_agent=USER_AGENT)
             os.umask(0o22)
             cwd = os.getcwd()

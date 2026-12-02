@@ -1,3 +1,5 @@
+import json
+
 import docopt
 
 import slurp
@@ -25,11 +27,25 @@ def test_usage_configure_parses():
 def test_configure_reddit_writes_config(monkeypatch, tmp_path):
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.delenv('APPDATA', raising=False)
-    args = {'--client-id': 'abc', '--client-secret': 'xyz'}
+    args = {'--client-id': 'abc', '--client-secret': 'xyz',
+            '--username': None, '--password': None}
     assert slurp.configure_reddit(args) == 0
 
     config = tmp_path / '.config' / 'slurp.json'
     assert config.exists()
+
+
+def test_configure_reddit_stores_username_password(monkeypatch, tmp_path):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.delenv('APPDATA', raising=False)
+    args = {'--client-id': 'abc', '--client-secret': 'xyz',
+            '--username': 'bob', '--password': 'hunter2'}
+    assert slurp.configure_reddit(args) == 0
+
+    config = tmp_path / '.config' / 'slurp.json'
+    data = json.loads(config.read_text())
+    assert data['username'] == 'bob'
+    assert data['password'] == 'hunter2'
 
 
 class _FakePost:
