@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Usage: slurp [--verbose|--debug] [--hot] [--channel=<channel>] [--user=<user>] [--limit=<limit>]
-       slurp configure --client-id=<client_id> --client-secret=<client_secret>
+Usage: slurp [--verbose|--debug] [--hot] [--channel=<channel>] [--user=<user>] [--limit=<limit>] [--rpm=<rpm>]
+       slurp configure --client-id=<client_id> --client-secret=<client_secret> [--username=<username> --password=<password>]
+       slurp --version
 """
 
 import sys
@@ -21,12 +22,19 @@ from docopt import docopt
 
 import providers
 
+try:
+    from _commit import COMMIT
+except ImportError:
+    COMMIT = 'unknown'
+
 USER_AGENT = 'my awesome reddit app'
 DEFAULT_LIMIT = 100
+DEFAULT_RPM = 10
 SUPPORTED_PLATFORMS = ['posix', 'nt']
 CONFIG = 'slurp.json'
 DEFAULT_TIMEOUT = 10
 MAX_FILENAME_LENGTH = 250
+VERSION = 'reddit-slurp 0.1.0 ({})'.format(COMMIT)
 
 KNOWN_CONTENT_TYPES = {
     'image/jpeg': '.jpg',
@@ -176,6 +184,24 @@ def process(post):
     return False
 
 
+class ThrottledRequestor(prawcore.Requestor):
+    """ prawcore Requestor that spaces Reddit API calls to at most rpm per minute """
+
+    def __init__(self, *args, rpm=DEFAULT_RPM, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._interval = 60.0 / rpm
+        self._last = None
+
+    def request(self, *args, **kwargs):
+        if self._last is not None:
+            wait = self._interval - (time.monotonic() - self._last)
+            if wait > 0:
+                logging.debug('Throttling Reddit API call for %.1fs', wait)
+                time.sleep(wait)
+        self._last = time.monotonic()
+        return super().request(*args, **kwargs)
+
+
 def config_path():
     """ Return path to the reddit-slurp configuration """
     if 'HOME' in os.environ:
@@ -204,12 +230,28 @@ def configure_reddit(args):
         'client-id': args['--client-id'],
         'client-secret': args['--client-secret']
     }
+    if args['--username']:
+        data['username'] = args['--username']
+        data['password'] = args['--password']
     with open(config, 'w') as fp:
         fp.write(json.dumps(data, indent=4))
     return 0
 
 
-def download_posts(_chan, _store, _limit, _hot):
+def _consume_posts(posts):
+    """ Download each post in the given listing; return how many were seen """
+    count = 0
+    for post in posts:
+        count += 1
+        tags = vars(post)
+        if 'url' in tags:
+            if not process(post):
+                logging.error('Error retrieving %s', post.url)
+        time.sleep(random.uniform(1, 2))
+    return count
+
+
+def download_posts(_chan, _store, _limit, _hot, _fallback=None):
     """ Download post data from the given store """
     try:
         os.mkdir(_store)
@@ -217,21 +259,28 @@ def download_posts(_chan, _store, _limit, _hot):
         pass
     os.chdir(_store)
 
+    posts = _chan.hot(limit=_limit) if _hot else _chan.new(limit=_limit)
     try:
-        posts = _chan.hot(limit=_limit) if _hot else _chan.new(limit=_limit)
-        for post in posts:
-            tags = vars(post)
-            if 'url' in tags:
-                if not process(post):
-                    logging.error('Error retrieving %s', post.url)
-            time.sleep(random.uniform(1, 2))
-    except prawcore.exceptions.NotFound as error:
-        logging.error(error)
+        count = _consume_posts(posts)
+    except (prawcore.exceptions.NotFound, prawcore.exceptions.Forbidden) as error:
+        if _fallback is None:
+            logging.error(error)
+            return
+        logging.info('Listing blocked (%s); falling back to public search', error)
+        count = 0
+
+    if count == 0 and _fallback is not None:
+        logging.info('Listing returned no posts; falling back to public search')
+        try:
+            _consume_posts(_fallback())
+        except (prawcore.exceptions.NotFound, prawcore.exceptions.Forbidden) as error2:
+            logging.error(error2)
 
 
 def main():
-    args = docopt(__doc__)
+    args = docopt(__doc__, version=VERSION)
     limit = args['--limit'] if args['--limit'] else DEFAULT_LIMIT
+    rpm = args['--rpm'] if args['--rpm'] else DEFAULT_RPM
     channel = args['--channel'] if args['--channel'] else None
     user = args['--user'] if args['--user'] else None
     configure = args['configure']
@@ -258,20 +307,40 @@ def main():
             print('Need a channel or reddit user name to slurp media from.')
             return 0
 
-        limit = int(limit)
+        try:
+            limit = int(limit)
+        except ValueError:
+            print('--limit must be an integer.')
+            return 1
+        try:
+            rpm = float(rpm)
+        except ValueError:
+            print('--rpm must be a number.')
+            return 1
+        if not rpm > 0:
+            print('--rpm must be greater than 0.')
+            return 1
         try:
             reddit = praw.Reddit(client_id=data['client-id'],
                                  client_secret=data['client-secret'],
-                                 user_agent=USER_AGENT)
+                                 username=data.get('username'),
+                                 password=data.get('password'),
+                                 user_agent=USER_AGENT,
+                                 requestor_class=ThrottledRequestor,
+                                 requestor_kwargs={'rpm': rpm})
             os.umask(0o22)
             cwd = os.getcwd()
+            fallback = None
             if channel:
                 chan = reddit.subreddit(channel)
                 store = channel
             elif user:
                 chan = reddit.redditor(user).submissions
                 store = user
-            download_posts(chan, store, limit, args['--hot'])
+                sort = 'hot' if args['--hot'] else 'new'
+                fallback = lambda: reddit.subreddit('all').search(
+                    'author:"{}"'.format(user), sort=sort, limit=limit)
+            download_posts(chan, store, limit, args['--hot'], fallback)
             os.chdir(cwd)
         except Exception as error:
             print('{}: {}'.format(type(error), error))
