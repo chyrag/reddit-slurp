@@ -1,4 +1,4 @@
-.PHONY: all setup run test clean install
+.PHONY: all setup run test clean install dependabot
 
 all: setup
 
@@ -13,6 +13,12 @@ install:
 
 test:
 	uv run python -m pytest
+
+# Local stand-in for Dependabot security alerts: audit locked deps with pip-audit
+dependabot:
+	uv export --frozen --format requirements-txt --no-emit-project > .audit-requirements.txt
+	uvx pip-audit --disable-pip -r .audit-requirements.txt; \
+		status=$$?; rm -f .audit-requirements.txt; exit $$status
 
 clean:
 	rm -rf .pytest_cache dist build *.egg-info
