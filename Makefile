@@ -12,7 +12,7 @@ install:
 	uv tool install --reinstall .
 
 test:
-	uv run pytest
+	uv run python -m pytest
 
 clean:
 	rm -rf .pytest_cache dist build *.egg-info
