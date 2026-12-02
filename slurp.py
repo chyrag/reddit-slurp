@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Usage: slurp [--verbose|--debug] [--hot] [--channel=<channel>] [--user=<user>] [--limit=<limit>]
+Usage: slurp [--verbose|--debug] [--hot] [--channel=<channel>] [--user=<user>] [--limit=<limit>] [--rpm=<rpm>]
        slurp configure --client-id=<client_id> --client-secret=<client_secret> [--username=<username> --password=<password>]
        slurp --version
 """
@@ -29,6 +29,7 @@ except ImportError:
 
 USER_AGENT = 'my awesome reddit app'
 DEFAULT_LIMIT = 100
+DEFAULT_RPM = 10
 SUPPORTED_PLATFORMS = ['posix', 'nt']
 CONFIG = 'slurp.json'
 DEFAULT_TIMEOUT = 10
@@ -183,6 +184,24 @@ def process(post):
     return False
 
 
+class ThrottledRequestor(prawcore.Requestor):
+    """ prawcore Requestor that spaces Reddit API calls to at most rpm per minute """
+
+    def __init__(self, *args, rpm=DEFAULT_RPM, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._interval = 60.0 / rpm
+        self._last = None
+
+    def request(self, *args, **kwargs):
+        if self._last is not None:
+            wait = self._interval - (time.monotonic() - self._last)
+            if wait > 0:
+                logging.debug('Throttling Reddit API call for %.1fs', wait)
+                time.sleep(wait)
+        self._last = time.monotonic()
+        return super().request(*args, **kwargs)
+
+
 def config_path():
     """ Return path to the reddit-slurp configuration """
     if 'HOME' in os.environ:
@@ -261,6 +280,7 @@ def download_posts(_chan, _store, _limit, _hot, _fallback=None):
 def main():
     args = docopt(__doc__, version=VERSION)
     limit = args['--limit'] if args['--limit'] else DEFAULT_LIMIT
+    rpm = args['--rpm'] if args['--rpm'] else DEFAULT_RPM
     channel = args['--channel'] if args['--channel'] else None
     user = args['--user'] if args['--user'] else None
     configure = args['configure']
@@ -288,12 +308,18 @@ def main():
             return 0
 
         limit = int(limit)
+        rpm = float(rpm)
+        if rpm <= 0:
+            print('--rpm must be greater than 0.')
+            return 1
         try:
             reddit = praw.Reddit(client_id=data['client-id'],
                                  client_secret=data['client-secret'],
                                  username=data.get('username'),
                                  password=data.get('password'),
-                                 user_agent=USER_AGENT)
+                                 user_agent=USER_AGENT,
+                                 requestor_class=ThrottledRequestor,
+                                 requestor_kwargs={'rpm': rpm})
             os.umask(0o22)
             cwd = os.getcwd()
             fallback = None

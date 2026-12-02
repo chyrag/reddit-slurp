@@ -88,3 +88,34 @@ def test_save_failed_page_writes_html(monkeypatch, tmp_path):
     saved = tmp_path / '_failed' / 'abc123.html'
     assert saved.read_bytes() == b'<html>mystery</html>'
     assert target == str(saved.relative_to(tmp_path))
+
+
+def test_usage_rpm_parses():
+    args = docopt.docopt(slurp.__doc__, argv=['--channel=pics', '--rpm=30'])
+    assert args['--rpm'] == '30'
+
+
+def test_throttled_requestor_spaces_calls(monkeypatch):
+    clock = [100.0]
+    sleeps = []
+
+    def fake_sleep(secs):
+        sleeps.append(secs)
+        clock[0] += secs
+
+    monkeypatch.setattr(slurp.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(slurp.time, 'sleep', fake_sleep)
+    monkeypatch.setattr(slurp.prawcore.Requestor, 'request',
+                        lambda self, *a, **kw: 'ok')
+
+    requestor = slurp.ThrottledRequestor(user_agent='test-agent', rpm=30)
+    assert requestor.request('GET', 'https://oauth.reddit.com/x') == 'ok'
+    assert sleeps == []
+
+    clock[0] += 0.5
+    requestor.request('GET', 'https://oauth.reddit.com/y')
+    assert sleeps == [1.5]
+
+    clock[0] += 5
+    requestor.request('GET', 'https://oauth.reddit.com/z')
+    assert sleeps == [1.5]
