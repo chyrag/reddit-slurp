@@ -1,6 +1,7 @@
 import json
 
 import docopt
+import pytest
 
 import slurp
 from providers import gfycat
@@ -119,3 +120,28 @@ def test_throttled_requestor_spaces_calls(monkeypatch):
     clock[0] += 5
     requestor.request('GET', 'https://oauth.reddit.com/z')
     assert sleeps == [1.5]
+
+
+@pytest.mark.parametrize('argv, message', [
+    (['--limit=abc'], '--limit must be an integer.'),
+    (['--rpm=abc'], '--rpm must be a number.'),
+    (['--rpm=0'], '--rpm must be greater than 0.'),
+    (['--rpm=-5'], '--rpm must be greater than 0.'),
+    (['--rpm=nan'], '--rpm must be greater than 0.'),
+])
+def test_main_rejects_bad_numeric_options(monkeypatch, tmp_path, capsys,
+                                          argv, message):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.delenv('APPDATA', raising=False)
+    (tmp_path / '.config').mkdir()
+    (tmp_path / '.config' / 'slurp.json').write_text(
+        json.dumps({'client-id': 'abc', 'client-secret': 'xyz'}))
+
+    def no_reddit(*args, **kwargs):
+        raise AssertionError('praw.Reddit should not be created')
+
+    monkeypatch.setattr(slurp.praw, 'Reddit', no_reddit)
+    monkeypatch.setattr(slurp.sys, 'argv', ['slurp', '--channel=pics'] + argv)
+
+    assert slurp.main() == 1
+    assert message in capsys.readouterr().out

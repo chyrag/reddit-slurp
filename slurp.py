@@ -307,9 +307,17 @@ def main():
             print('Need a channel or reddit user name to slurp media from.')
             return 0
 
-        limit = int(limit)
-        rpm = float(rpm)
-        if rpm <= 0:
+        try:
+            limit = int(limit)
+        except ValueError:
+            print('--limit must be an integer.')
+            return 1
+        try:
+            rpm = float(rpm)
+        except ValueError:
+            print('--rpm must be a number.')
+            return 1
+        if not rpm > 0:
             print('--rpm must be greater than 0.')
             return 1
         try:
