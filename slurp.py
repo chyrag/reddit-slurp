@@ -339,7 +339,8 @@ def main():
                 store = user
                 sort = 'hot' if args['--hot'] else 'new'
                 fallback = lambda: reddit.subreddit('all').search(
-                    'author:"{}"'.format(user), sort=sort, limit=limit)
+                    'author:"{}"'.format(user), sort=sort, limit=limit,
+                    params={'include_over_18': 'on'})
             download_posts(chan, store, limit, args['--hot'], fallback)
             os.chdir(cwd)
         except Exception as error:
