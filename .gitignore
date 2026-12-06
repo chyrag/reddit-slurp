@@ -102,3 +102,6 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+
+# Generated at build time by _build_hooks.py
+/_commit.py
