@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
 Usage: slurp [--verbose|--debug] [--hot] [--channel=<channel>] [--user=<user>] [--limit=<limit>] [--rpm=<rpm>]
+       slurp karma --channel=<channel> [--days=<days>] [--rpm=<rpm>] [--verbose|--debug]
        slurp configure --client-id=<client_id> --client-secret=<client_secret> [--username=<username> --password=<password>]
        slurp --version
 """
@@ -19,6 +20,7 @@ import urllib.parse
 import urllib3
 import logging
 from docopt import docopt
+from tabulate import tabulate
 
 import providers
 
@@ -30,6 +32,8 @@ except ImportError:
 USER_AGENT = 'my awesome reddit app'
 DEFAULT_LIMIT = 100
 DEFAULT_RPM = 10
+DEFAULT_DAYS = 7
+KARMA_HEADERS = ['#', 'User', 'Total karma', 'Post karma', 'Comment karma']
 SUPPORTED_PLATFORMS = ['posix', 'nt']
 CONFIG = 'slurp.json'
 DEFAULT_TIMEOUT = 10
@@ -277,6 +281,37 @@ def download_posts(_chan, _store, _limit, _hot, _fallback=None):
             logging.error(error2)
 
 
+def recent_authors(subreddit, days, now=None):
+    """ Return {author fullname: name} of everyone who posted in the last `days` days """
+    cutoff = (time.time() if now is None else now) - days * 86400
+    authors = {}
+    for post in subreddit.new(limit=None):
+        if post.created_utc < cutoff:
+            break
+        fullname = getattr(post, 'author_fullname', None)
+        if fullname:
+            authors[fullname] = str(post.author)
+    return authors
+
+
+def karma_report(reddit, channel, days):
+    """ Return (name, link karma, comment karma) of recent posters, highest total first """
+    authors = recent_authors(reddit.subreddit(channel), days)
+    logging.info('%d unique authors posted in r/%s in the last %g days',
+                 len(authors), channel, days)
+    rows = [(user.name, user.link_karma, user.comment_karma)
+            for user in reddit.redditors.partial_redditors(authors)]
+    rows.sort(key=lambda row: row[1] + row[2], reverse=True)
+    return rows
+
+
+def print_karma(rows):
+    """ Print the karma report as a table """
+    table = [(rank, name, link + comment, link, comment)
+             for rank, (name, link, comment) in enumerate(rows, 1)]
+    print(tabulate(table, headers=KARMA_HEADERS, intfmt=','))
+
+
 def main():
     args = docopt(__doc__, version=VERSION)
     limit = args['--limit'] if args['--limit'] else DEFAULT_LIMIT
@@ -321,6 +356,14 @@ def main():
             print('--rpm must be greater than 0.')
             return 1
         try:
+            days = float(args['--days'] or DEFAULT_DAYS)
+        except ValueError:
+            print('--days must be a number.')
+            return 1
+        if not days > 0:
+            print('--days must be greater than 0.')
+            return 1
+        try:
             reddit = praw.Reddit(client_id=data['client-id'],
                                  client_secret=data['client-secret'],
                                  username=data.get('username'),
@@ -328,6 +371,9 @@ def main():
                                  user_agent=USER_AGENT,
                                  requestor_class=ThrottledRequestor,
                                  requestor_kwargs={'rpm': rpm})
+            if args['karma']:
+                print_karma(karma_report(reddit, channel, days))
+                return 0
             os.umask(0o22)
             cwd = os.getcwd()
             fallback = None
@@ -339,7 +385,8 @@ def main():
                 store = user
                 sort = 'hot' if args['--hot'] else 'new'
                 fallback = lambda: reddit.subreddit('all').search(
-                    'author:"{}"'.format(user), sort=sort, limit=limit)
+                    'author:"{}"'.format(user), sort=sort, limit=limit,
+                    params={'include_over_18': 'on'})
             download_posts(chan, store, limit, args['--hot'], fallback)
             os.chdir(cwd)
         except Exception as error:
