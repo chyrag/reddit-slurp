@@ -128,6 +128,8 @@ def test_throttled_requestor_spaces_calls(monkeypatch):
     (['--rpm=0'], '--rpm must be greater than 0.'),
     (['--rpm=-5'], '--rpm must be greater than 0.'),
     (['--rpm=nan'], '--rpm must be greater than 0.'),
+    (['karma', '--days=abc'], '--days must be a number.'),
+    (['karma', '--days=0'], '--days must be greater than 0.'),
 ])
 def test_main_rejects_bad_numeric_options(monkeypatch, tmp_path, capsys,
                                           argv, message):
@@ -145,3 +147,83 @@ def test_main_rejects_bad_numeric_options(monkeypatch, tmp_path, capsys,
 
     assert slurp.main() == 1
     assert message in capsys.readouterr().out
+
+
+def test_usage_karma_parses():
+    args = docopt.docopt(slurp.__doc__,
+                         argv=['karma', '--channel=pics', '--days=3', '--rpm=20'])
+    assert args['karma']
+    assert args['--channel'] == 'pics'
+    assert args['--days'] == '3'
+    assert args['--rpm'] == '20'
+
+
+class FakePost:
+    def __init__(self, author, fullname, created_utc):
+        self.author = author
+        self.author_fullname = fullname
+        self.created_utc = created_utc
+
+
+class FakeDeletedPost:
+    author = None
+    created_utc = 0
+
+
+def test_recent_authors_dedupes_and_stops_at_cutoff():
+    now = 10 * 86400
+    deleted = FakeDeletedPost()
+    deleted.created_utc = now - 200
+    posts = [
+        FakePost('alice', 't2_a', now - 100),
+        deleted,
+        FakePost('bob', 't2_b', now - 300),
+        FakePost('alice', 't2_a', now - 400),
+        FakePost('carol', 't2_c', now - 2 * 86400),  # older than cutoff
+        FakePost('dave', 't2_d', now - 100),  # never reached
+    ]
+
+    class FakeSubreddit:
+        def new(self, limit):
+            assert limit is None
+            return iter(posts)
+
+    assert slurp.recent_authors(FakeSubreddit(), 1, now=now) == {
+        't2_a': 'alice', 't2_b': 'bob'}
+
+
+def test_karma_report_sorts_by_total_karma(monkeypatch):
+    class FakeUser:
+        def __init__(self, name, link, comment):
+            self.name, self.link_karma, self.comment_karma = name, link, comment
+
+    looked_up = []
+
+    class FakeRedditors:
+        def partial_redditors(self, ids):
+            looked_up.extend(ids)
+            return [FakeUser('alice', 10, 5), FakeUser('bob', 1, 100),
+                    FakeUser('carol', 50, 0)]
+
+    class FakeReddit:
+        redditors = FakeRedditors()
+
+        def subreddit(self, name):
+            assert name == 'pics'
+            return 'sub'
+
+    monkeypatch.setattr(slurp, 'recent_authors',
+                        lambda sub, days: {'t2_a': 'alice', 't2_b': 'bob',
+                                           't2_c': 'carol'})
+    rows = slurp.karma_report(FakeReddit(), 'pics', 7)
+    assert looked_up == ['t2_a', 't2_b', 't2_c']
+    assert rows == [('bob', 1, 100), ('carol', 50, 0), ('alice', 10, 5)]
+
+
+def test_print_karma(capsys):
+    slurp.print_karma([('bob', 1, 1500), ('alice', 2, 3)])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ['#', 'User', 'Total', 'karma', 'Post', 'karma',
+                                'Comment', 'karma']
+    assert lines[2].split() == ['1', 'bob', '1,501', '1', '1,500']
+    assert lines[3].split() == ['2', 'alice', '5', '2', '3']
